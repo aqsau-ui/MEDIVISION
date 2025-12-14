@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Logo from '../components/Logo';
 import './RegisterPage.css';
@@ -8,8 +8,6 @@ const RegisterPage = () => {
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
-    dateOfBirth: '',
-    phoneNumber: '',
     password: '',
     confirmPassword: '',
     gender: '',
@@ -20,6 +18,30 @@ const RegisterPage = () => {
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [serverError, setServerError] = useState('');
+  const [passwordCriteria, setPasswordCriteria] = useState({
+    length: false,
+    upper: false,
+    lower: false,
+    digit: false,
+    special: false
+  });
+  const [showOTPVerification, setShowOTPVerification] = useState(false);
+  const [registeredEmail, setRegisteredEmail] = useState('');
+  
+  // OTP verification states
+  const [otp, setOtp] = useState(['', '', '', '', '', '']);
+  const [otpError, setOtpError] = useState('');
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const otpInputRefs = useRef([]);
+
+  // Countdown timer for resend cooldown
+  useEffect(() => {
+    if (resendCooldown > 0) {
+      const timer = setTimeout(() => setResendCooldown(resendCooldown - 1), 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [resendCooldown]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -36,6 +58,19 @@ const RegisterPage = () => {
       });
     }
   };
+
+
+  // Live password criteria check
+  useEffect(() => {
+    const pwd = formData.password || '';
+    setPasswordCriteria({
+      length: pwd.length >= 8,
+      upper: /[A-Z]/.test(pwd),
+      lower: /[a-z]/.test(pwd),
+      digit: /\d/.test(pwd),
+      special: /[\W_]/.test(pwd)
+    });
+  }, [formData.password]);
   
   const handleBlur = (e) => {
     const { name, value } = e.target;
@@ -44,12 +79,6 @@ const RegisterPage = () => {
     if (name === 'email' && value) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
         newErrors.email = 'Please enter a valid email address.';
-      }
-    }
-    
-    if (name === 'phoneNumber' && value) {
-      if (!/^[0-9]{11}$/.test(value)) {
-        newErrors.phoneNumber = 'Phone number must be exactly 11 digits.';
       }
     }
     
@@ -69,21 +98,18 @@ const RegisterPage = () => {
       newErrors.email = 'Please enter a valid email address.';
     }
     
-    if (!formData.dateOfBirth) newErrors.dateOfBirth = 'Please fill out this field.';
-    
-    if (!formData.phoneNumber) {
-      newErrors.phoneNumber = 'Please fill out this field.';
-    } else if (!/^[0-9]{11}$/.test(formData.phoneNumber)) {
-      newErrors.phoneNumber = 'Please enter a valid 11-digit phone number.';
-    }
     
     if (!formData.gender) newErrors.gender = 'Please select your gender.';
     if (!formData.city) newErrors.city = 'Please fill out this field.';
     if (!formData.password) newErrors.password = 'Please fill out this field.';
     if (!formData.confirmPassword) newErrors.confirmPassword = 'Please fill out this field.';
     
-    if (formData.password && formData.password.length < 6) {
-      newErrors.password = 'Password must be at least 6 characters.';
+    if (formData.password) {
+      // Strong password rules: minimum 8 chars, at least 1 uppercase, 1 lowercase, 1 digit, 1 special char
+      const strongPassword = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
+      if (!strongPassword.test(formData.password)) {
+        newErrors.password = 'Password must be at least 8 characters and include uppercase, lowercase, number and special character.';
+      }
     }
     if (formData.password && formData.confirmPassword && formData.password !== formData.confirmPassword) {
       newErrors.confirmPassword = 'Passwords do not match.';
@@ -101,8 +127,6 @@ const RegisterPage = () => {
             fullName: formData.fullName,
             email: formData.email,
             password: formData.password,
-            phone: formData.phoneNumber,
-            dateOfBirth: formData.dateOfBirth,
             gender: formData.gender,
             city: formData.city
           })
@@ -112,16 +136,8 @@ const RegisterPage = () => {
 
         if (data.success) {
           setServerError('');
-          // Show success message
-          const successMsg = document.createElement('div');
-          successMsg.style.cssText = 'position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: linear-gradient(135deg, #38B2AC 0%, #2C7A7B 100%); color: white; padding: 2rem 3rem; border-radius: 12px; box-shadow: 0 10px 40px rgba(56, 178, 172, 0.4); z-index: 10000; font-size: 1.2rem; font-weight: 600; text-align: center;';
-          successMsg.innerHTML = '✅ Registration Successful!<br><span style="font-size: 0.9rem; font-weight: 400; margin-top: 0.5rem; display: block;">Redirecting to login...</span>';
-          document.body.appendChild(successMsg);
-          
-          setTimeout(() => {
-            document.body.removeChild(successMsg);
-            navigate('/patient-login');
-          }, 2000);
+          setRegisteredEmail(formData.email);
+          setShowOTPVerification(true);
         } else {
           setServerError(data.message || 'Registration failed. Please try again.');
         }
@@ -131,6 +147,113 @@ const RegisterPage = () => {
       } finally {
         setLoading(false);
       }
+    }
+  };
+
+  // Handle OTP input change
+  const handleOtpChange = (index, value) => {
+    if (!/^\d*$/.test(value)) return; // Only allow digits
+    
+    const newOtp = [...otp];
+    newOtp[index] = value;
+    setOtp(newOtp);
+    setOtpError('');
+    
+    // Auto-focus next input
+    if (value && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  // Handle OTP backspace
+  const handleOtpKeyDown = (index, e) => {
+    if (e.key === 'Backspace' && !otp[index] && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    }
+  };
+
+  // Handle OTP paste
+  const handleOtpPaste = (e) => {
+    e.preventDefault();
+    const pastedData = e.clipboardData.getData('text').trim();
+    if (/^\d{6}$/.test(pastedData)) {
+      setOtp(pastedData.split(''));
+      setOtpError('');
+      otpInputRefs.current[5]?.focus();
+    }
+  };
+
+  // Submit OTP verification
+  const handleVerifyOtp = async () => {
+    const otpValue = otp.join('');
+    
+    if (otpValue.length !== 6) {
+      setOtpError('Please enter all 6 digits');
+      return;
+    }
+    
+    setOtpLoading(true);
+    setOtpError('');
+    
+    try {
+      const response = await fetch('http://localhost:5000/api/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: registeredEmail, otp: otpValue })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        // Verification successful - navigate to login
+        navigate('/patient-login', { 
+          state: { message: 'Email verified successfully! You can now login.' }
+        });
+      } else {
+        setOtpError(data.message || 'Verification failed. Please try again.');
+        // Clear OTP boxes on error
+        setOtp(['', '', '', '', '', '']);
+        otpInputRefs.current[0]?.focus();
+      }
+    } catch (err) {
+      setOtpError('Cannot connect to server. Please try again.');
+      // Clear OTP boxes on error
+      setOtp(['', '', '', '', '', '']);
+      otpInputRefs.current[0]?.focus();
+      console.error('OTP verification error:', err);
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  // Resend OTP
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0) return;
+    
+    setOtpLoading(true);
+    setOtpError('');
+    
+    try {
+      const response = await fetch('http://localhost:5000/api/auth/resend-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: registeredEmail })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        setResendCooldown(30);
+        setOtp(['', '', '', '', '', '']);
+        otpInputRefs.current[0]?.focus();
+      } else {
+        setOtpError(data.message || 'Failed to resend code.');
+      }
+    } catch (err) {
+      setOtpError('Cannot connect to server. Please try again.');
+      console.error('Resend OTP error:', err);
+    } finally {
+      setOtpLoading(false);
     }
   };
 
@@ -213,54 +336,7 @@ const RegisterPage = () => {
               {errors.email && <span className="error-message">{errors.email}</span>}
             </div>
 
-            <div className="form-group">
-              <label htmlFor="dateOfBirth" className="form-label">
-                Date of Birth *
-              </label>
-              <div className="input-wrapper">
-                <input
-                  type="date"
-                  id="dateOfBirth"
-                  name="dateOfBirth"
-                  className={`form-input ${errors.dateOfBirth ? 'error' : ''}`}
-                  value={formData.dateOfBirth}
-                  onChange={handleChange}
-                />
-                <div className="input-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                    <line x1="16" y1="2" x2="16" y2="6" />
-                    <line x1="8" y1="2" x2="8" y2="6" />
-                    <line x1="3" y1="10" x2="21" y2="10" />
-                  </svg>
-                </div>
-              </div>
-              {errors.dateOfBirth && <span className="error-message">{errors.dateOfBirth}</span>}
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="phoneNumber" className="form-label">
-                Phone Number *
-              </label>
-              <div className="input-wrapper">
-                <input
-                  type="tel"
-                  id="phoneNumber"
-                  name="phoneNumber"
-                  className={`form-input ${errors.phoneNumber ? 'error' : ''}`}
-                  placeholder="Enter your phone number"
-                  value={formData.phoneNumber}
-                  onChange={handleChange}
-                  onBlur={handleBlur}
-                />
-                <div className="input-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                  </svg>
-                </div>
-              </div>
-              {errors.phoneNumber && <span className="error-message">{errors.phoneNumber}</span>}
-            </div>
+            
 
             <div className="form-group">
               <label htmlFor="gender" className="form-label">
@@ -325,8 +401,9 @@ const RegisterPage = () => {
                   type="button"
                   className="password-toggle"
                   onClick={() => setShowPassword(!showPassword)}
+                  style={{width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center'}}
                 >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     {showPassword ? (
                       <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
                     ) : (
@@ -338,6 +415,16 @@ const RegisterPage = () => {
                 </button>
               </div>
               {errors.password && <span className="error-message">{errors.password}</span>}
+              <div className="password-criteria" style={{marginTop: '0.4rem'}}>
+                <small style={{fontSize: '0.85rem', color: 'rgba(0,0,0,0.6)'}}>Password must include:</small>
+                <ul style={{margin: '0.2rem 0 0 1rem', padding: 0, fontSize: '0.85rem', lineHeight: 1.2}}>
+                  <li style={{color: passwordCriteria.length ? '#2e7d32' : 'rgba(0,0,0,0.2)'}}>Minimum 8 characters</li>
+                  <li style={{color: passwordCriteria.upper ? '#2e7d32' : 'rgba(0,0,0,0.2)'}}>An uppercase letter</li>
+                  <li style={{color: passwordCriteria.lower ? '#2e7d32' : 'rgba(0,0,0,0.2)'}}>A lowercase letter</li>
+                  <li style={{color: passwordCriteria.digit ? '#2e7d32' : 'rgba(0,0,0,0.2)'}}>A number</li>
+                  <li style={{color: passwordCriteria.special ? '#2e7d32' : 'rgba(0,0,0,0.2)'}}>A special character</li>
+                </ul>
+              </div>
             </div>
 
             <div className="form-group">
@@ -358,8 +445,9 @@ const RegisterPage = () => {
                   type="button"
                   className="password-toggle"
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                  style={{width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center'}}
                 >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     {showConfirmPassword ? (
                       <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
                     ) : (
@@ -384,6 +472,76 @@ const RegisterPage = () => {
             </div>
           </form>
         </div>
+
+        {/* OTP Verification Modal Overlay */}
+        {showOTPVerification && (
+          <div className="otp-overlay">
+            <div className="otp-modal">
+              <div className="otp-modal-header">
+                <div className="otp-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                    <polyline points="22,6 12,13 2,6" />
+                  </svg>
+                </div>
+                <h2 className="otp-modal-title">Verify Your Email</h2>
+                <p className="otp-modal-subtitle">
+                  We've sent a 6-digit code to<br />
+                  <strong>{registeredEmail}</strong>
+                </p>
+              </div>
+
+              <div className="otp-input-container">
+                {otp.map((digit, index) => (
+                  <input
+                    key={index}
+                    ref={(el) => (otpInputRefs.current[index] = el)}
+                    type="text"
+                    maxLength="1"
+                    className={`otp-input ${otpError ? 'error' : ''}`}
+                    value={digit}
+                    onChange={(e) => handleOtpChange(index, e.target.value)}
+                    onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                    onPaste={handleOtpPaste}
+                    autoFocus={index === 0}
+                  />
+                ))}
+              </div>
+
+              {otpError && <div className="otp-error">{otpError}</div>}
+
+              <button 
+                className="otp-verify-button" 
+                onClick={handleVerifyOtp}
+                disabled={otpLoading}
+              >
+                {otpLoading ? 'Verifying...' : 'Verify Email'}
+              </button>
+
+              <div className="otp-resend-section">
+                <p>Didn't receive the code?</p>
+                <button
+                  className="otp-resend-button"
+                  onClick={handleResendOtp}
+                  disabled={resendCooldown > 0 || otpLoading}
+                >
+                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Code'}
+                </button>
+              </div>
+
+              <button 
+                className="otp-back-button"
+                onClick={() => {
+                  setShowOTPVerification(false);
+                  setOtp(['', '', '', '', '', '']);
+                  setOtpError('');
+                }}
+              >
+                ← Back to Registration
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Decorative Elements */}
         <div className="register-decorations">

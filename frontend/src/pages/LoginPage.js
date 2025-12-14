@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Logo from '../components/Logo';
+import OTPVerification from '../components/OTPVerification';
 import './LoginPage.css';
 
 const LoginPage = () => {
@@ -11,6 +12,212 @@ const LoginPage = () => {
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [serverError, setServerError] = useState('');
+  const [showOTPVerification, setShowOTPVerification] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState('');
+
+  // Forgot Password states
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [forgotStep, setForgotStep] = useState(1); // 1: email, 2: otp, 3: new password
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotOtp, setForgotOtp] = useState(['', '', '', '', '', '']);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const otpInputRefs = useRef([]);
+
+  // Countdown timer for resend cooldown
+  useEffect(() => {
+    if (resendCooldown > 0) {
+      const timer = setTimeout(() => setResendCooldown(resendCooldown - 1), 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [resendCooldown]);
+
+  // Forgot Password Functions
+  const handleForgotPasswordClick = (e) => {
+    e.preventDefault();
+    setShowForgotPassword(true);
+    setForgotStep(1);
+    setForgotEmail('');
+    setForgotError('');
+  };
+
+  const handleForgotEmailSubmit = async () => {
+    if (!forgotEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail)) {
+      setForgotError('Please enter a valid email address.');
+      return;
+    }
+
+    setForgotLoading(true);
+    setForgotError('');
+
+    try {
+      const response = await fetch('http://localhost:5000/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: forgotEmail })
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        setForgotStep(2);
+        setForgotOtp(['', '', '', '', '', '']);
+      } else {
+        setForgotError(data.message || 'Failed to send reset code.');
+      }
+    } catch (err) {
+      setForgotError('Cannot connect to server. Please try again.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleOtpChange = (index, value) => {
+    if (!/^\d*$/.test(value)) return;
+    
+    const newOtp = [...forgotOtp];
+    newOtp[index] = value;
+    setForgotOtp(newOtp);
+    setForgotError('');
+    
+    if (value && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpKeyDown = (index, e) => {
+    if (e.key === 'Backspace' && !forgotOtp[index] && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e) => {
+    e.preventDefault();
+    const pastedData = e.clipboardData.getData('text').trim();
+    if (/^\d{6}$/.test(pastedData)) {
+      setForgotOtp(pastedData.split(''));
+      setForgotError('');
+      otpInputRefs.current[5]?.focus();
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    const otpValue = forgotOtp.join('');
+    
+    if (otpValue.length !== 6) {
+      setForgotError('Please enter all 6 digits');
+      return;
+    }
+    
+    setForgotLoading(true);
+    setForgotError('');
+    
+    try {
+      const response = await fetch('http://localhost:5000/api/auth/verify-reset-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: forgotEmail, otp: otpValue })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        setForgotStep(3);
+        setNewPassword('');
+        setConfirmNewPassword('');
+      } else {
+        setForgotError(data.message || 'Invalid OTP. Please try again.');
+        setForgotOtp(['', '', '', '', '', '']);
+        otpInputRefs.current[0]?.focus();
+      }
+    } catch (err) {
+      setForgotError('Cannot connect to server. Please try again.');
+      setForgotOtp(['', '', '', '', '', '']);
+      otpInputRefs.current[0]?.focus();
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (!newPassword) {
+      setForgotError('Please enter a new password.');
+      return;
+    }
+    
+    if (newPassword.length < 6) {
+      setForgotError('Password must be at least 6 characters.');
+      return;
+    }
+    
+    if (newPassword !== confirmNewPassword) {
+      setForgotError('Passwords do not match.');
+      return;
+    }
+    
+    setForgotLoading(true);
+    setForgotError('');
+    
+    try {
+      const response = await fetch('http://localhost:5000/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          email: forgotEmail, 
+          otp: forgotOtp.join(''),
+          newPassword 
+        })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        setShowForgotPassword(false);
+        setServerError('');
+        alert('Password reset successfully! You can now login with your new password.');
+      } else {
+        setForgotError(data.message || 'Failed to reset password.');
+      }
+    } catch (err) {
+      setForgotError('Cannot connect to server. Please try again.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0) return;
+    
+    setForgotLoading(true);
+    setForgotError('');
+    
+    try {
+      const response = await fetch('http://localhost:5000/api/auth/resend-reset-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: forgotEmail })
+      });
+      
+      const data = await response.json();
+      
+      if (data.success) {
+        setResendCooldown(30);
+        setForgotOtp(['', '', '', '', '', '']);
+        otpInputRefs.current[0]?.focus();
+      } else {
+        setForgotError(data.message || 'Failed to resend code.');
+      }
+    } catch (err) {
+      setForgotError('Cannot connect to server. Please try again.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -42,6 +249,10 @@ const LoginPage = () => {
           localStorage.setItem('patientData', JSON.stringify(data.user));
           // Navigate to patient dashboard
           navigate('/patient-dashboard');
+        } else if (data.requiresVerification) {
+          // Show OTP verification screen
+          setUnverifiedEmail(data.email || email);
+          setShowOTPVerification(true);
         } else {
           setServerError(data.message || 'Login failed. Please try again.');
         }
@@ -53,6 +264,17 @@ const LoginPage = () => {
       }
     }
   };
+
+  // Show OTP verification screen if user is unverified
+  if (showOTPVerification) {
+    return (
+      <OTPVerification 
+        email={unverifiedEmail} 
+        userType="patient"
+        onBack={() => setShowOTPVerification(false)}
+      />
+    );
+  }
 
   return (
     <div className="login-page">
@@ -145,10 +367,13 @@ const LoginPage = () => {
             </button>
 
             <div className="login-links">
-              {/* eslint-disable-next-line jsx-a11y/anchor-is-valid */}
-              <a href="#" className="forgot-link">
+              <button 
+                type="button"
+                className="forgot-link"
+                onClick={handleForgotPasswordClick}
+              >
                 Forgot password?
-              </a>
+              </button>
             </div>
 
             <div className="login-register">
@@ -158,6 +383,207 @@ const LoginPage = () => {
             </div>
           </form>
         </div>
+
+        {/* Forgot Password Modal */}
+        {showForgotPassword && (
+          <div className="otp-overlay">
+            <div className="otp-modal">
+              {forgotStep === 1 && (
+                <>
+                  <div className="otp-modal-header">
+                    <div className="otp-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="12" y1="16" x2="12" y2="12" />
+                        <line x1="12" y1="8" x2="12.01" y2="8" />
+                      </svg>
+                    </div>
+                    <h2 className="otp-modal-title">Forgot Password?</h2>
+                    <p className="otp-modal-subtitle">Enter your email address and we'll send you a code to reset your password</p>
+                  </div>
+
+                  <div className="form-group" style={{marginBottom: '1rem'}}>
+                    <input
+                      type="email"
+                      className="form-input"
+                      placeholder="Enter your email"
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                      onKeyPress={(e) => e.key === 'Enter' && handleForgotEmailSubmit()}
+                    />
+                  </div>
+
+                  {forgotError && <div className="otp-error">{forgotError}</div>}
+
+                  <button 
+                    className="otp-verify-button" 
+                    onClick={handleForgotEmailSubmit}
+                    disabled={forgotLoading}
+                  >
+                    {forgotLoading ? 'Sending...' : 'Send Reset Code'}
+                  </button>
+
+                  <button 
+                    className="otp-back-button"
+                    onClick={() => setShowForgotPassword(false)}
+                  >
+                    ← Back to Login
+                  </button>
+                </>
+              )}
+
+              {forgotStep === 2 && (
+                <>
+                  <div className="otp-modal-header">
+                    <div className="otp-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                        <polyline points="22,6 12,13 2,6" />
+                      </svg>
+                    </div>
+                    <h2 className="otp-modal-title">Enter Reset Code</h2>
+                    <p className="otp-modal-subtitle">
+                      We've sent a 6-digit code to<br />
+                      <strong>{forgotEmail}</strong>
+                    </p>
+                  </div>
+
+                  <div className="otp-input-container">
+                    {forgotOtp.map((digit, index) => (
+                      <input
+                        key={index}
+                        ref={(el) => (otpInputRefs.current[index] = el)}
+                        type="text"
+                        maxLength="1"
+                        className={`otp-input ${forgotError ? 'error' : ''}`}
+                        value={digit}
+                        onChange={(e) => handleOtpChange(index, e.target.value)}
+                        onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                        onPaste={handleOtpPaste}
+                        autoFocus={index === 0}
+                      />
+                    ))}
+                  </div>
+
+                  {forgotError && <div className="otp-error">{forgotError}</div>}
+
+                  <button 
+                    className="otp-verify-button" 
+                    onClick={handleVerifyOtp}
+                    disabled={forgotLoading}
+                  >
+                    {forgotLoading ? 'Verifying...' : 'Verify Code'}
+                  </button>
+
+                  <div className="otp-resend-section">
+                    <p>Didn't receive the code?</p>
+                    <button
+                      className="otp-resend-button"
+                      onClick={handleResendOtp}
+                      disabled={resendCooldown > 0 || forgotLoading}
+                    >
+                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Code'}
+                    </button>
+                  </div>
+
+                  <button 
+                    className="otp-back-button"
+                    onClick={() => setForgotStep(1)}
+                  >
+                    ← Back
+                  </button>
+                </>
+              )}
+
+              {forgotStep === 3 && (
+                <>
+                  <div className="otp-modal-header">
+                    <div className="otp-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                      </svg>
+                    </div>
+                    <h2 className="otp-modal-title">Reset Password</h2>
+                    <p className="otp-modal-subtitle">Enter your new password</p>
+                  </div>
+
+                  <div className="form-group" style={{marginBottom: '1rem'}}>
+                    <div className="input-wrapper">
+                      <input
+                        type={showNewPassword ? "text" : "password"}
+                        className="form-input"
+                        placeholder="New password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle"
+                        onClick={() => setShowNewPassword(!showNewPassword)}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          {showNewPassword ? (
+                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                          ) : (
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                          )}
+                          {showNewPassword && <line x1="1" y1="1" x2="23" y2="23" />}
+                          {!showNewPassword && <circle cx="12" cy="12" r="3" />}
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="form-group" style={{marginBottom: '1rem'}}>
+                    <div className="input-wrapper">
+                      <input
+                        type={showConfirmNewPassword ? "text" : "password"}
+                        className="form-input"
+                        placeholder="Confirm new password"
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        onKeyPress={(e) => e.key === 'Enter' && handleResetPassword()}
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle"
+                        onClick={() => setShowConfirmNewPassword(!showConfirmNewPassword)}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          {showConfirmNewPassword ? (
+                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                          ) : (
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                          )}
+                          {showConfirmNewPassword && <line x1="1" y1="1" x2="23" y2="23" />}
+                          {!showConfirmNewPassword && <circle cx="12" cy="12" r="3" />}
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  {forgotError && <div className="otp-error">{forgotError}</div>}
+
+                  <button 
+                    className="otp-verify-button" 
+                    onClick={handleResetPassword}
+                    disabled={forgotLoading}
+                  >
+                    {forgotLoading ? 'Resetting...' : 'Reset Password'}
+                  </button>
+
+                  <button 
+                    className="otp-back-button"
+                    onClick={() => setShowForgotPassword(false)}
+                  >
+                    ← Cancel
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Decorative Elements */}
         <div className="login-decorations">
